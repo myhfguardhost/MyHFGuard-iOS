@@ -15,6 +15,7 @@ enum LoginError: Error {
     case notActivated
     case adminAccount
     case notPatient
+    case websiteAccount
     case tooManyAttempts
     case server
     case network
@@ -49,6 +50,11 @@ enum LoginError: Error {
                           "Akaun ini tidak dibenarkan sebagai pesakit. Sila hubungi pentadbir.",
                           "此账户无患者登录权限，请联系管理员。",
                           "இந்த கணக்கிற்கு நோயாளர் அணுகல் அனுமதி இல்லை. நிர்வாகியை தொடர்புகொள்ளவும்.")
+        case .websiteAccount:
+            return l.text("This User ID is for the MyHFGuard website. Please log in on the website.",
+                          "ID Pengguna ini untuk laman web MyHFGuard. Sila log masuk di laman web.",
+                          "此用户 ID 仅供 MyHFGuard 网站使用，请在网站上登录。",
+                          "இந்த பயனர் ID MyHFGuard இணையதளத்திற்கானது. இணையதளத்தில் உள்நுழையவும்.")
         case .tooManyAttempts:
             return signInPrefix + " " + l.text("Too many attempts. Please wait a moment and try again.",
                                                "Terlalu banyak percubaan. Sila tunggu sebentar dan cuba lagi.",
@@ -153,6 +159,7 @@ struct AuthService {
         let role = ((appMetadata["role"] as? String) ?? "patient").lowercased()
         if role == "admin" { throw LoginError.adminAccount }
         if !role.isEmpty && role != "patient" { throw LoginError.notPatient }
+        if (appMetadata["login_platform"] as? String) == "web" { throw LoginError.websiteAccount }
 
         return PatientSession(
             accessToken: json["access_token"] as? String ?? "",
