@@ -15,6 +15,25 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         }
     }
 
+    var fullName: String {
+        switch self {
+        case .english: "English"
+        case .malay: "Bahasa Melayu"
+        case .chinese: "中文"
+        case .tamil: "தமிழ்"
+        }
+    }
+
+    /// Used by system controls such as the date picker.
+    var locale: Locale {
+        switch self {
+        case .english: Locale(identifier: "en_GB")
+        case .malay: Locale(identifier: "ms_MY")
+        case .chinese: Locale(identifier: "zh_Hans")
+        case .tamil: Locale(identifier: "ta_IN")
+        }
+    }
+
     /// Picks the text for this language; falls back to English.
     func text(_ en: String, _ ms: String? = nil, _ zh: String? = nil, _ ta: String? = nil) -> String {
         switch self {
@@ -31,15 +50,6 @@ enum AppLanguage: String, CaseIterable, Identifiable {
 struct LanguageDropdown: View {
     @Binding var language: AppLanguage
     @State private var expanded = false
-
-    private func fullName(_ item: AppLanguage) -> String {
-        switch item {
-        case .english: "English"
-        case .malay: "Bahasa Melayu"
-        case .chinese: "中文"
-        case .tamil: "தமிழ்"
-        }
-    }
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
@@ -74,7 +84,7 @@ struct LanguageDropdown: View {
                             language = item
                             withAnimation(.easeOut(duration: 0.15)) { expanded = false }
                         } label: {
-                            Text(fullName(item))
+                            Text(item.fullName)
                                 .font(.body.weight(item == language ? .bold : .regular))
                                 .foregroundStyle(.primary)
                                 .frame(maxWidth: .infinity, alignment: .leading)

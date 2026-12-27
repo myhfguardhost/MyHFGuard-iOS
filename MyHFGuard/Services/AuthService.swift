@@ -1,10 +1,12 @@
 import Foundation
 
 struct PatientSession: Codable, Equatable {
-    let accessToken: String
-    let refreshToken: String
+    var accessToken: String
+    var refreshToken: String
+    /// The Supabase account id; every patient table uses it.
     let patientId: String
     let email: String
+    /// The User ID the patient signs in with, e.g. P002.
     let assignedUserId: String
 }
 
@@ -44,7 +46,10 @@ enum LoginError: Error {
                           "此患者账户尚未启用，请联系管理员。",
                           "இந்த நோயாளர் கணக்கு செயல்படுத்தப்படவில்லை. நிர்வாகியை தொடர்புகொள்ளவும்.")
         case .adminAccount:
-            return "This is an admin account. Please use the admin website."
+            return l.text("This is an admin account. Please use the admin website.",
+                          "Ini akaun pentadbir. Sila gunakan laman web pentadbir.",
+                          "这是管理员账户，请使用管理员网站。",
+                          "இது நிர்வாகி கணக்கு. நிர்வாக இணையதளத்தைப் பயன்படுத்தவும்.")
         case .notPatient:
             return l.text("This account is not authorised as a patient. Please contact the administrator.",
                           "Akaun ini tidak dibenarkan sebagai pesakit. Sila hubungi pentadbir.",
@@ -76,7 +81,10 @@ enum LoginError: Error {
                                                "连接超时，请检查网络并刷新以确认最新信息后再试。",
                                                "இணைப்புக்கு அதிக நேரம் ஆனது. இணைப்பைச் சரிபார்த்து, மீண்டும் முயல்வதற்கு முன் புதுப்பித்து சமீபத்திய தகவலை உறுதிசெய்யவும்.")
         case .unknown:
-            return "Login failed. Please check your User ID, password and internet connection."
+            return l.text("Login failed. Please check your User ID, password and internet connection.",
+                          "Log masuk gagal. Sila semak ID Pengguna, kata laluan dan sambungan internet.",
+                          "登录失败。请检查用户 ID、密码和网络连接。",
+                          "உள்நுழைவு தோல்வியடைந்தது. பயனர் ID, கடவுச்சொல் மற்றும் இணைய இணைப்பைச் சரிபார்க்கவும்.")
         }
     }
 }
@@ -84,12 +92,15 @@ enum LoginError: Error {
 /// Signs patients in with the same Supabase Auth flow as the Android app:
 /// the User ID (e.g. P002) is turned into a hidden email such as p002@patients.myhfguard.local.
 struct AuthService {
-    private let session: URLSession = {
-        let config = URLSessionConfiguration.default
+    private let session: URLSession
+
+    init(session: URLSession? = nil) {
+        // Ephemeral: the sign-in reply is not written to the phone's web cache.
+        let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 25
-        config.timeoutIntervalForResource = 35
-        return URLSession(configuration: config)
-    }()
+        config.timeoutIntervalForResource = 90
+        self.session = session ?? URLSession(configuration: config)
+    }
 
     func signIn(userIdInput: String, password: String) async throws -> PatientSession {
         let userId = Self.normalizeUserId(userIdInput)
@@ -106,12 +117,18 @@ struct AuthService {
             let (status, json) = try await requestToken(email: email, password: password)
 
             if (200..<300).contains(status), let token = json["access_token"] as? String, !token.isEmpty {
-                return try makeSession(json: json, email: email, userId: userId)
+                do {
+                    return try makeSession(json: json, email: email, userId: userId)
+                } catch {
+                    // The account exists but may not use this app, so do not leave it signed in.
+                    await revoke(accessToken: token)
+                    throw error
+                }
             }
 
             lastError = Self.mapError(status: status, json: json)
-            // Wrong domain cannot cause these, so do not retry.
-            if status == 429 || status >= 500 { break }
+            // Only a wrong ID or password can be fixed by trying the older domain.
+            guard case .wrongCredentials = lastError else { break }
         }
         throw lastError
     }
@@ -120,13 +137,23 @@ struct AuthService {
         var request = URLRequest(url: AppConfig.apiBaseURL.appending(path: "api/patient/password-help"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: ["userId": userId.trimmingCharacters(in: .whitespaces)])
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["userId": Self.normalizeUserId(userId)])
+        request.timeoutInterval = 75 // The free server can need up to a minute to wake up.
         guard let (_, response) = try? await session.data(for: request),
               let http = response as? HTTPURLResponse else { return false }
-        return (200..<300).contains(http.statusCode)
+        // 404 means an unknown User ID. It counts as sent, so nobody can test which IDs exist.
+        return (200..<300).contains(http.statusCode) || http.statusCode == 404
     }
 
     // MARK: - Private
+
+    private func revoke(accessToken: String) async {
+        var request = URLRequest(url: URL(string: "auth/v1/logout?scope=local", relativeTo: AppConfig.supabaseURL)!)
+        request.httpMethod = "POST"
+        request.setValue(AppConfig.supabaseAnonKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        _ = try? await session.data(for: request)
+    }
 
     private func requestToken(email: String, password: String) async throws -> (Int, [String: Any]) {
         var components = URLComponents(url: AppConfig.supabaseURL.appending(path: "auth/v1/token"), resolvingAgainstBaseURL: false)!
@@ -153,20 +180,21 @@ struct AuthService {
 
     private func makeSession(json: [String: Any], email: String, userId: String) throws -> PatientSession {
         let user = json["user"] as? [String: Any] ?? [:]
+        guard let refreshToken = json["refresh_token"] as? String, !refreshToken.isEmpty else { throw LoginError.unknown }
         guard let patientId = user["id"] as? String, !patientId.isEmpty else { throw LoginError.unknown }
 
         let appMetadata = user["app_metadata"] as? [String: Any] ?? [:]
         let role = ((appMetadata["role"] as? String) ?? "patient").lowercased()
         if role == "admin" { throw LoginError.adminAccount }
         if !role.isEmpty && role != "patient" { throw LoginError.notPatient }
-        if (appMetadata["login_platform"] as? String) == "web" { throw LoginError.websiteAccount }
+        if (appMetadata["login_platform"] as? String)?.lowercased() == "web" { throw LoginError.websiteAccount }
 
         return PatientSession(
             accessToken: json["access_token"] as? String ?? "",
-            refreshToken: json["refresh_token"] as? String ?? "",
+            refreshToken: refreshToken,
             patientId: patientId,
             email: email,
-            assignedUserId: userId
+            assignedUserId: userId.uppercased()
         )
     }
 

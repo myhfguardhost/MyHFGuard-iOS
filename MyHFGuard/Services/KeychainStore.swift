@@ -39,3 +39,33 @@ enum KeychainStore {
         SecItemDelete(query as CFDictionary)
     }
 }
+
+/// Where the sign-in is kept. The tests use their own storage instead of the Keychain.
+protocol SessionStorage: Sendable {
+    func load() -> PatientSession?
+    func save(_ session: PatientSession)
+    func clear()
+}
+
+struct KeychainSessionStorage: SessionStorage {
+    private static let key = "patientSession"
+    private static let installedKey = "hasLaunched"
+
+    /// The Keychain survives deleting the app, so a fresh install must start signed out.
+    init(defaults: UserDefaults = .standard) {
+        if !defaults.bool(forKey: Self.installedKey) {
+            clear()
+            defaults.set(true, forKey: Self.installedKey)
+        }
+    }
+
+    func load() -> PatientSession? {
+        KeychainStore.load(Self.key).flatMap { try? JSONDecoder().decode(PatientSession.self, from: $0) }
+    }
+
+    func save(_ session: PatientSession) {
+        if let data = try? JSONEncoder().encode(session) { KeychainStore.save(data, for: Self.key) }
+    }
+
+    func clear() { KeychainStore.delete(Self.key) }
+}

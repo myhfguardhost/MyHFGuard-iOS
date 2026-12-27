@@ -3,13 +3,13 @@ import SwiftUI
 enum AppTab: CaseIterable {
     case learning, appointment, home, chat, profile
 
-    var title: String {
+    @MainActor var title: String {
         switch self {
-        case .learning: "Learning"
-        case .appointment: "Appointment"
-        case .home: "Home"
-        case .chat: "Chat"
-        case .profile: "Profile"
+        case .learning: tr("Learning", "Belajar", "学习", "கற்றல்")
+        case .appointment: tr("Appointment", "Temu Janji", "预约", "சந்திப்பு")
+        case .home: tr("Home", "Utama", "首页", "முகப்பு")
+        case .chat: tr("Chat", "Chat", "聊天", "அரட்டை")
+        case .profile: tr("Profile", "Profil", "资料", "சுயவிவரம்")
         }
     }
 
@@ -25,22 +25,33 @@ enum AppTab: CaseIterable {
 }
 
 struct ContentView: View {
+    @Environment(SessionStore.self) private var sessionStore
     @State private var selected: AppTab = .home
+    @State private var isKeyboardShown = false
 
     var body: some View {
         Group {
             switch selected {
-            case .learning: LearningView()
+            case .learning:
+                if let session = sessionStore.session {
+                    LearningView(client: sessionStore.client, session: session)
+                }
             case .appointment: AppointmentView()
             case .home: HomeView()
             case .chat: ChatView()
-            case .profile: ProfileView()
+            case .profile:
+                if let session = sessionStore.session {
+                    NavigationStack { ProfileView(client: sessionStore.client, session: session, isFirstTime: false) }
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            AppBottomMenu(selected: $selected)
+            // Hidden while typing, like Android, so it does not cover the fields.
+            if !isKeyboardShown { AppBottomMenu(selected: $selected) }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in isKeyboardShown = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in isKeyboardShown = false }
     }
 }
 
@@ -98,4 +109,5 @@ struct AppBottomMenu: View {
 
 #Preview {
     ContentView()
+        .environment(SessionStore())
 }

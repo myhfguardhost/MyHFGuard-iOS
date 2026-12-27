@@ -3,7 +3,6 @@ import SwiftUI
 /// Patient sign-in page, matching the Android LoginScreen.
 struct LoginView: View {
     @Environment(SessionStore.self) private var sessionStore
-    @AppStorage("appLanguage") private var languageCode = AppLanguage.english.rawValue
 
     @State private var userId = ""
     @State private var password = ""
@@ -17,9 +16,9 @@ struct LoginView: View {
 
     private let auth = AuthService()
 
-    private var language: AppLanguage { AppLanguage(rawValue: languageCode) ?? .english }
+    private var language: AppLanguage { LanguageStore.shared.current }
     private var languageBinding: Binding<AppLanguage> {
-        Binding(get: { language }, set: { languageCode = $0.rawValue })
+        Binding(get: { language }, set: { sessionStore.chooseLanguage($0) })
     }
 
     var body: some View {
@@ -214,7 +213,8 @@ struct LoginView: View {
             defer { loading = false }
             do {
                 let session = try await auth.signIn(userIdInput: userId, password: password)
-                sessionStore.save(session)
+                password = ""
+                await sessionStore.signedIn(session)
             } catch {
                 loginError = (error as? LoginError) ?? .unknown
             }
@@ -224,10 +224,7 @@ struct LoginView: View {
     private func askForHelp() {
         guard !requestingHelp else { return }
         if userId.trimmingCharacters(in: .whitespaces).isEmpty {
-            // Kept in English for every language, to match what the Android app shows today.
-            // TODO: translate when the Android app is fixed:
-            // ms "Masukkan ID Pengguna dahulu." zh "请先输入用户 ID。" ta "முதலில் பயனர் ID-ஐ உள்ளிடுங்கள்."
-            helpMessage = "Enter your User ID first."
+            helpMessage = language.text("Enter your User ID first.", "Masukkan ID Pengguna dahulu.", "请先输入用户 ID。", "முதலில் பயனர் ID-ஐ உள்ளிடுங்கள்.")
             return
         }
         requestingHelp = true
